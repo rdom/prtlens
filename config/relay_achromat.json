@@ -1,0 +1,46 @@
+{
+  "description": "Three-layer sapphire lens with external physical lens-9 achromat relay (-l 12).",
+  "distance_basis": {
+    "ip_to_tank_exit_mm": 80,
+    "tank_exit_to_camera_mm": 254,
+    "ip_to_relay_mm": 167,
+    "relay_to_camera_mm": 167,
+    "main_lens_to_ip_mm": 200
+  },
+  "assumptions": [
+    "200 mm main-lens-pivot to IP is provisional.",
+    "Equal physical IP-relay and relay-camera distances implement the supplied 2f-2f layout; conjugate imaging is not assumed across the oil-air interface.",
+    "Existing lens-9 radii and glass materials are reused, not a verified experimental relay prescription.",
+    "Exit window omitted until thickness/material are known; tank entry -300 mm and source -290 mm are placeholders. Camera dimensions follow Chapter 6 (2448 x 2048 pixels, 3.45 um pitch).",
+    "Source sigma 0.263984 mm follows the historical effective scan calibration; it must be rechecked with explicit relay transport. Main middle layer is sapphire with scalar ordinary-ray dispersion; crystal-axis birefringence and bulk absorption are omitted."
+  ],
+  "options": {
+    "-g": 2,
+    "-l": 12,
+    "-z": 200,
+    "-tank-entry": -300,
+    "-tank-exit": 280,
+    "-window-thickness": 0,
+    "-window-material": "quartz",
+    "-relay-x": 0,
+    "-relay-y": 0,
+    "-relay-z": 367,
+    "-relay-theta": 0,
+    "-relay-phi": 0,
+    "-camera-z": 534,
+    "-camera-halfx": 4.2228,
+    "-camera-halfy": 3.5328,
+    "-theta": 0,
+    "-phi": 0,
+    "-s": 0.2639842649508788,
+    "-d": 0,
+    "-m": "2.317461652957014 eV",
+    "-e": 1000,
+    "-seed": 345354,
+    "-lens-z": 0,
+    "-source-z": -290,
+    "-relay-model": "lens9"
+  },
+  "author": "Imran Hossain",
+  "adaptation": "Physical lens-12 configuration from prtlens_imran. Profiles are unsmeared; pixel-smearing options are not part of this port."
+}

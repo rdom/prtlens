@@ -42,7 +42,9 @@ void PrtPrimaryGeneratorAction::GeneratePrimaries(G4Event* anEvent){
     dir.setTheta(G4RandGauss::shoot(0, divergence)); // beam divergence
     dir.setPhi(2 * M_PI * G4UniformRand());
 
-    fParticleGun->SetParticlePosition(G4ThreeVector(x, y,-200));
+    // Imran Hossain: source stays in laboratory coordinates when the main lens moves.
+    const auto& relay = PrtManager::Instance()->Relay();
+    fParticleGun->SetParticlePosition(G4ThreeVector(x, y, relay.enabled ? relay.sourceZ : -200));
     fParticleGun->SetParticleMomentumDirection(dir);
     fParticleGun->GeneratePrimaryVertex(anEvent);
 

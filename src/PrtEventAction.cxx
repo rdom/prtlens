@@ -3,10 +3,13 @@
 #include "G4Trajectory.hh"
 
 #include "PrtEventAction.h"
+#include "PrtManager.h"
 
 #include <fstream>
 
 void PrtEventAction::EndOfEventAction(const G4Event* event){
+  // Imran Hossain: virtual relay scoring has no PixelSD; fill once per event here.
+  if (PrtManager::Instance()->Relay().enabled) PrtManager::Instance()->Fill();
 
   // export trajectories
   // G4TrajectoryContainer* tc = event->GetTrajectoryContainer();

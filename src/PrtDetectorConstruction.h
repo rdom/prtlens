@@ -33,6 +33,8 @@ public:
   
 
 private:
+  // Imran Hossain: physical relay builder and lens-12 sapphire material.
+  void MakeAchromat(const G4String& prefix, G4LogicalVolume*& first, G4LogicalVolume*& second);
   G4LogicalVolume* lExpHall;
   G4LogicalVolume* lLens1;
   G4LogicalVolume* lLens2;
@@ -48,6 +50,7 @@ private:
   G4Material*        opticalCookieMaterial;
   G4Material*        epotekMaterial;  
   G4Material*        Nlak33aMaterial;
+  G4Material*        SapphireMaterial;
   G4Material*        PbF2Material;  
   G4Material*        frontMaterial;
   

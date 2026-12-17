@@ -18,6 +18,8 @@
 #include "G4RotationMatrix.hh"
 #include "G4SubtractionSolid.hh"
 #include "G4Transform3D.hh"
+#include <algorithm>
+#include <cmath>
 #include "G4PVPlacement.hh"
 #include "G4SystemOfUnits.hh"
 #include "G4RunManager.hh"
@@ -38,6 +40,8 @@ PrtDetectorConstruction::PrtDetectorConstruction()
 
   fGeomId = PrtManager::Instance()->GetGeometry();
   fLensId = PrtManager::Instance()->GetLens();
+  // Imran Hossain: reuse lens-3 solids while preserving ID 12 in output metadata.
+  if (fLensId == 12) fLensId = 3;
   fPixelZ = PrtManager::Instance()->GetBeamZ();
   
   fTank[0] = 200; fTank[1] = 200, fTank[2] = 2000;
@@ -66,17 +70,22 @@ PrtDetectorConstruction::~PrtDetectorConstruction(){}
 G4VPhysicalVolume* PrtDetectorConstruction::Construct(){
   DefineMaterials();
 
-  auto gExpHall = new G4Box("gExpHall",200,200,500);
-  lExpHall = new G4LogicalVolume(gExpHall,defaultMaterial,"lExpHall",0,0,0);    
-  auto wExpHall  = new G4PVPlacement(0,G4ThreeVector(),lExpHall,"gExpHall",0,false,0);
-    
-  auto gTank = new G4Box("gTank",0.5*fTank[0],0.5*fTank[1],0.5*fTank[2]);
+  // Imran Hossain: finite tank and external relay/camera; legacy world is unchanged.
+  const auto& relay = PrtManager::Instance()->Relay();
+  const double tankCenter = relay.enabled ? 0.5*(relay.tankEntry + relay.tankExit) : 0;
+  if (relay.enabled) fTank[2] = relay.tankExit - relay.tankEntry;
+  const double worldX = relay.enabled ? std::max({200., std::abs(relay.x)+60., relay.cameraHalfX+10.}) : 200.;
+  const double worldY = relay.enabled ? std::max({200., std::abs(relay.y)+60., relay.cameraHalfY+10.}) : 200.;
+  const double worldZ = relay.enabled ? std::max({1100., std::abs(relay.tankEntry)+100., relay.cameraZ+100.}) : 500.;
+  auto gExpHall = new G4Box("gExpHall", worldX, worldY, worldZ);
+  lExpHall = new G4LogicalVolume(gExpHall,defaultMaterial,"lExpHall",0,0,0);
+  auto wExpHall = new G4PVPlacement(0,G4ThreeVector(),lExpHall,"gExpHall",0,false,0);
 
-  G4Material* tankMaterial = defaultMaterial; // air
-  if(fGeomId==2) tankMaterial = OilMaterial;
+  auto gTank = new G4Box("gTank",0.5*fTank[0],0.5*fTank[1],0.5*fTank[2]);
+  G4Material* tankMaterial = fGeomId == 2 ? OilMaterial : defaultMaterial;
   lTank = new G4LogicalVolume(gTank,tankMaterial,"lTank",0,0,0);
-  new G4PVPlacement(0,G4ThreeVector(),lTank,"wTank",lExpHall,false,0);
-    
+  new G4PVPlacement(0,G4ThreeVector(0,0,tankCenter),lTank,"wTank",lExpHall,false,0);
+
   // The Lens
   G4Box* gfbox = new G4Box("Fbox",fLens[0]/2.,fLens[1]/2.,fLens[2]/2.);
   
@@ -175,7 +184,11 @@ G4VPhysicalVolume* PrtDetectorConstruction::Construct(){
     
     lLens1 = new G4LogicalVolume(gLens1,BarMaterial,"lLens1",0,0,0);
     if(PrtManager::Instance()->GetTest3()>1) lLens2 = new G4LogicalVolume(gLens2,PbF2Material,"lLens2",0,0,0);
-    else lLens2 = new G4LogicalVolume(gLens2,Nlak33aMaterial,"lLens2",0,0,0);
+    // Imran Hossain: sapphire is specific to lens 12; retain N-LAK33A for legacy lens 3.
+    else lLens2 = new G4LogicalVolume(gLens2,
+      relay.enabled ? SapphireMaterial : Nlak33aMaterial,"lLens2",0,0,0);
+    if (relay.enabled)
+      G4cout << "Three-layer middle material: " << lLens2->GetMaterial()->GetName() << G4endl;
     lLens3 = new G4LogicalVolume(gLens3,BarMaterial,"lLens3",0,0,0);
   }
 
@@ -387,7 +400,8 @@ G4VPhysicalVolume* PrtDetectorConstruction::Construct(){
   G4AssemblyVolume* aLens = new G4AssemblyVolume(); 
   G4RotationMatrix* rr = new G4RotationMatrix();
   G4ThreeVector tt = G4ThreeVector(0, 0, 0.5 * fLens[2]);
-  G4ThreeVector tg = G4ThreeVector(0, 0, 0.0);
+  // Imran Hossain: translate the main lens relative to the finite tank center.
+  G4ThreeVector tg = G4ThreeVector(0, 0, (relay.enabled ? relay.mainZ : 0)-tankCenter);
   aLens->AddPlacedVolume(lLens1, tt, rr);
   if (fLensId != 4) aLens->AddPlacedVolume(lLens2, tt, rr);
   if (fLensId == 3 || fLensId == 6 || fLensId == 7 || fLensId == 8) aLens->AddPlacedVolume(lLens3, tt, rr);
@@ -397,14 +411,70 @@ G4VPhysicalVolume* PrtDetectorConstruction::Construct(){
   // if(fLensId != 4) new G4PVPlacement(fPrtRot,G4ThreeVector(0,0,0.5*fLens[2]),lLens2,"wLens2", lTank,false,0);
   // if(fLensId == 3 || fLensId==6 || fLensId==7 || fLensId==8)  new G4PVPlacement(fPrtRot,G4ThreeVector(0,0,0.5*fLens[2]),lLens3,"wLens3", lTank,false,0);
 
-  auto gPixel = new G4Box("gPixel",100,100,1);
-  lPixel = new G4LogicalVolume(gPixel,BarMaterial,"lPixel",0,0,0);
-  if(fPixelZ < 0.5*fTank[2]) new G4PVPlacement(0,G4ThreeVector(0,0,fPixelZ),lPixel,"wPixel", lTank,false,0); 
-  else new G4PVPlacement(0,G4ThreeVector(0,0,fPixelZ),lPixel,"wPixel", lExpHall,false,0);
-  
+  // Imran Hossain: place the physical achromat at its axial midpoint in air.
+  if (relay.enabled) {
+    G4LogicalVolume *relay1, *relay2;
+    MakeAchromat("lRelay", relay1, relay2);
+    G4RotationMatrix ry, rz;
+    ry.rotateY(relay.theta*deg);
+    rz.rotateZ(relay.phi*deg);
+    const G4RotationMatrix rotation = rz*ry;
+    // The reused lens-9 solids span local axial z=-8.5..14.5 mm.
+    // Shift their midpoint to the requested position before rotating about it.
+    const G4ThreeVector center(relay.x, relay.y, relay.z);
+    const G4Transform3D transform(rotation, center + rotation*G4ThreeVector(0,0,-3));
+    new G4PVPlacement(transform,relay1,"wRelay1",lExpHall,false,0);
+    new G4PVPlacement(transform,relay2,"wRelay2",lExpHall,false,0);
+    relay1->SetVisAttributes(new G4VisAttributes(G4Colour(0.9,0.2,0.9,0.45)));
+    relay2->SetVisAttributes(new G4VisAttributes(G4Colour(0.5,0.25,1.,0.45)));
+
+  }
+
+  if (relay.enabled) {
+    if (relay.windowThickness > 0) {
+      auto windowSolid = new G4Box("gTankExitWindow",100,100,relay.windowThickness/2);
+      auto window = new G4LogicalVolume(windowSolid,
+        relay.windowMaterial == "quartz" ? BarMaterial : defaultMaterial, "lTankExitWindow");
+      new G4PVPlacement(0,G4ThreeVector(0,0,relay.tankExit+relay.windowThickness/2),
+                        window,"wTankExitWindow",lExpHall,false,0);
+      window->SetVisAttributes(new G4VisAttributes(G4Colour(0.5,0.8,0.9,0.15)));
+    }
+    // Imran Hossain: show the same 200 x 200 x 2 mm red plane as lens 3.
+    // Its front face stays at cameraZ; same-air material adds no refraction.
+    // PrtSteppingAction retains the configured active camera aperture.
+    auto gPixel = new G4Box("gPixel",std::max(100.,relay.cameraHalfX),
+                           std::max(100.,relay.cameraHalfY),1);
+    lPixel = new G4LogicalVolume(gPixel,defaultMaterial,"lPixel");
+    new G4PVPlacement(0,G4ThreeVector(0,0,relay.cameraZ+1),lPixel,"wCamera",lExpHall,false,0);
+  } else {
+    auto gPixel = new G4Box("gPixel",100,100,1);
+    lPixel = new G4LogicalVolume(gPixel,BarMaterial,"lPixel",0,0,0);
+    if(fPixelZ < 0.5*fTank[2]) new G4PVPlacement(0,G4ThreeVector(0,0,fPixelZ),lPixel,"wPixel", lTank,false,0);
+    else new G4PVPlacement(0,G4ThreeVector(0,0,fPixelZ),lPixel,"wPixel", lExpHall,false,0);
+  }
+
   SetVisualization();
 
   return wExpHall;
+}
+
+// Imran Hossain: reproduce the reference lens-9 prescription for the external relay.
+void PrtDetectorConstruction::MakeAchromat(const G4String& prefix,
+                                          G4LogicalVolume*& first, G4LogicalVolume*& second) {
+  // Preserve the existing lens-9 prescription and materials for both uses.
+  const double r1 = 50.08, r2 = 41.7, r3 = 247.7, diameter = 50.8, ht = 11.5;
+  auto tube = new G4Tubs(prefix+"Tube",0,diameter/2,50,0,360*deg);
+  auto sphere1 = new G4Sphere(prefix+"Sphere1",0,r1,0,360*deg,0,360*deg);
+  auto sphere2 = new G4Sphere(prefix+"Sphere2",0,r2,0,360*deg,0,360*deg);
+  auto sphere3 = new G4Sphere(prefix+"Sphere3",0,r3,0,360*deg,0,360*deg);
+  auto rotation = new G4RotationMatrix();
+  const G4ThreeVector t1(0,0,r1-ht+3), t2(0,0,-r2+ht), t3(0,0,-r3+ht+3);
+  auto positive = new G4IntersectionSolid(prefix+"Positive",tube,sphere2,rotation,t2);
+  auto solid1 = new G4IntersectionSolid(prefix+"Solid1",positive,sphere1,rotation,t1);
+  auto negative = new G4SubtractionSolid(prefix+"Negative",tube,sphere2,rotation,t2);
+  auto solid2 = new G4IntersectionSolid(prefix+"Solid2",negative,sphere3,rotation,t3);
+  first = new G4LogicalVolume(solid1,Nlak33aMaterial,prefix+"1");
+  second = new G4LogicalVolume(solid2,BarMaterial,prefix+"2");
 }
 
 void PrtDetectorConstruction::DefineMaterials(){
@@ -607,6 +677,29 @@ void PrtDetectorConstruction::DefineMaterials(){
   Nlak33aMPT->AddProperty("ABSLENGTH",Nlak33bEn, Nlak33bAb, 25);
   Nlak33aMaterial->SetMaterialPropertiesTable(Nlak33aMPT);
 
+  // Imran Hossain: reference sapphire dispersion for lens 12 only.
+  if (PrtManager::Instance()->Relay().enabled) {
+    // Sapphire ordinary-ray scalar approximation, Malitson-Dodge dispersion.
+    // Coefficients and 1--6 eV sampling match prtlens_imran.
+    // Crystal-axis birefringence and bulk absorption are not modeled.
+    SapphireMaterial = new G4Material("SapphireOrdinary", 3.98*g/cm3, 2);
+    SapphireMaterial->AddElement(Al, 2);
+    SapphireMaterial->AddElement(O, 3);
+    G4double sapphireEnergy[501], sapphireIndex[501];
+    for (int i=0; i<501; ++i) {
+      const double energyEV = 1.0 + 0.01*i;
+      const double wavelengthUM = 1.2398419843320026/energyEV;
+      const double l2 = wavelengthUM*wavelengthUM;
+      sapphireEnergy[i] = energyEV*eV;
+      sapphireIndex[i] = std::sqrt(1 + 1.4313493*l2/(l2-0.0726631*0.0726631)
+        + 0.65054713*l2/(l2-0.1193242*0.1193242)
+        + 5.3414021*l2/(l2-18.028251*18.028251));
+    }
+    auto sapphireMPT = new G4MaterialPropertiesTable();
+    sapphireMPT->AddProperty("RINDEX", sapphireEnergy, sapphireIndex, 501);
+    SapphireMaterial->SetMaterialPropertiesTable(sapphireMPT);
+  }
+
   // PbF2
   G4MaterialPropertiesTable* PbF2MPT = new G4MaterialPropertiesTable();
   PbF2MPT->AddProperty("RINDEX", en_PbF2, ref_PbF2, n_PbF2);
@@ -686,6 +779,8 @@ void PrtDetectorConstruction::SetVisualization(){
 }
 
 void PrtDetectorConstruction::ConstructSDandField(){
+  // Imran Hossain: relay planes are scored in the stepping action, without PixelSD.
+  if (PrtManager::Instance()->Relay().enabled) return;
 
   PrtPixelSD* pixelSD = new PrtPixelSD("PixelSD", "PixelHitsCollection", 0);
   G4SDManager::GetSDMpointer()->AddNewDetector(pixelSD);

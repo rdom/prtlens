@@ -5,6 +5,7 @@
 #include "PrtManager.h"
 #include "PrtHit.h"
 #include "PrtLutNode.h"
+#include "TObjString.h"
 
 PrtManager * PrtManager::fInstance= NULL;
 
@@ -83,6 +84,8 @@ PrtManager* PrtManager::Instance(G4String outfile, G4int runtype){
 }
 
 void PrtManager::AddEvent(PrtEvent event){
+  // Imran Hossain: reset relay crossing deduplication at each event.
+  fBeamSeen.clear();
   if(fRunType==0 || fRunType==6){
     fEvent = new PrtEvent(event);
     fEvent->SetType(1);
@@ -144,4 +147,49 @@ void PrtManager::Fill(){
 
 void PrtManager::FillLut(){
   if(fRunType==1 || fRunType==5 || fRunType==11) fTree->Fill();
+}
+
+// Imran Hossain: preserve reference profile schema and camera-only legacy event output.
+void PrtManager::InitializeBeamProfiles(const std::string& commandLine) {
+  if (!fRelay.enabled) return;
+  fRootFile->cd();
+  TObjString(fRelay.Json(fBeamZ).c_str()).Write("relay_config");
+  TObjString(commandLine.c_str()).Write("command_line");
+  fBeamTree = new TTree("beam_profiles", "First forward crossings: plane 0 internal, 1 camera; mm, ns, nm");
+  fBeamTree->Branch("run", &fProfileRun, "run/I");
+  fBeamTree->Branch("event", &fProfileEvent, "event/I");
+  fBeamTree->Branch("track", &fProfileTrack, "track/I");
+  fBeamTree->Branch("parent", &fProfileParent, "parent/I");
+  fBeamTree->Branch("plane", &fProfilePlane, "plane/I");
+  fBeamTree->Branch("x", &fProfileX, "x/D");
+  fBeamTree->Branch("y", &fProfileY, "y/D");
+  fBeamTree->Branch("z", &fProfileZ, "z/D");
+  fBeamTree->Branch("dx", &fProfileDX, "dx/D");
+  fBeamTree->Branch("dy", &fProfileDY, "dy/D");
+  fBeamTree->Branch("dz", &fProfileDZ, "dz/D");
+  fBeamTree->Branch("time_ns", &fProfileTime, "time_ns/D");
+  fBeamTree->Branch("wavelength_nm", &fProfileWavelength, "wavelength_nm/D");
+}
+
+void PrtManager::RecordBeamCrossing(int run, int event, int track, int parent, int plane,
+                                  const TVector3& position, const TVector3& direction,
+                                  double time, double wavelength) {
+  if (!fBeamTree || !fBeamSeen.emplace(run, event, track, plane).second) return;
+  fProfileRun = run; fProfileEvent = event; fProfileTrack = track;
+  fProfileParent = parent; fProfilePlane = plane;
+  fProfileX = position.X(); fProfileY = position.Y(); fProfileZ = position.Z();
+  fProfileDX = direction.X(); fProfileDY = direction.Y(); fProfileDZ = direction.Z();
+  fProfileTime = time; fProfileWavelength = wavelength;
+  fBeamTree->Fill();
+  // Keep the traditional event tree camera-only so existing analyses do not mix planes.
+  if (plane == 1) {
+    PrtHit hit;
+    hit.SetPosition(position);
+    hit.SetType(1);
+    hit.SetParticleId(track);
+    hit.SetParentParticleId(parent);
+    hit.SetLeadTime(time);
+    hit.SetTotTime(wavelength);
+    fEvent->AddHit(hit);
+  }
 }

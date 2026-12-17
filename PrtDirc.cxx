@@ -23,24 +23,29 @@
 
 #include "PrtManager.h"
 #include "PrtLutReco.h"
+#include <iomanip>
+#include <sstream>
+#include <stdexcept>
 
 namespace {
   void PrintUsage() {
     G4cerr<<"prtlens [OPTION] [ARGUMENT] ... [OPTION] [ARGUMENT]"<<G4endl;
+    G4cerr<<"-l 12: three-layer sapphire lens, external physical achromat and camera"<<G4endl;
     G4cerr<<"see README.md"<<G4endl;
   }
 }
 
 int main(int argc,char** argv)
 {
-  for ( G4int i=1; i<argc; i=i+2 ) std::cout<< argv[i] << "  "<<argv[i+1] <<std::endl;
-  
-  // Evaluate arguments
-  if ( argc > 100 ) {
+  // Imran Hossain: validate option/value pairs before indexing, and save the relay command.
+  if ((argc - 1) % 2 != 0) {
     PrintUsage();
     return 1;
   }
- 
+  for (G4int i=1; i<argc; i+=2) std::cout << argv[i] << "  " << argv[i+1] << std::endl;
+  std::ostringstream commandLine;
+  for (int i=0; i<argc; ++i) commandLine << std::quoted(std::string(argv[i])) << " ";
+
 #ifdef G4MULTITHREADED
   G4int nThreads = 1;
 #endif
@@ -63,13 +68,20 @@ int main(int argc,char** argv)
     ,infile("focalplane.root");
   G4int events(1),firstevent(0), runtype(6), study(0), verbose(0),batchmode(0);
 
+  // Imran Hossain: resolve the physical relay in fixed laboratory coordinates.
+  PrtRelayConfig relay;
+  G4String visMacro("../vis.mac"), postMacro;
+  bool geometrySpecified = false, relaySpecified = false, relayOptionSpecified = false;
+  bool relayZSpecified = false, cameraZSpecified = false;
+  bool tankExitSpecified = false, visSpecified = false;
   G4long myseed = 345354;
+  try {
   for ( G4int i=1; i<argc; i=i+2 ) {
     if ( G4String(argv[i]) == "-seed" ) myseed    = atol(argv[i+1]);
     else if ( G4String(argv[i]) == "-o" ) outfile   = argv[i+1];
     else if ( G4String(argv[i]) == "-i" ) infile    = argv[i+1];
 
-    else if ( G4String(argv[i]) == "-g" ) geometry  = argv[i+1];
+    else if ( G4String(argv[i]) == "-g" ) { geometry = argv[i+1]; geometrySpecified = true; }
     else if ( G4String(argv[i]) == "-l" ) lensId    = argv[i+1];
     else if ( G4String(argv[i]) == "-theta" ) geomAng   = argv[i+1];
     else if ( G4String(argv[i]) == "-phi" ) geomPhi   = argv[i+1];
@@ -104,16 +116,45 @@ int main(int argc,char** argv)
       nThreads = G4UIcommand::ConvertToInt(argv[i+1]);
     }
 #endif
+    else if (G4String(argv[i]) == "-macro") macro = argv[i+1];
+    else if (G4String(argv[i]) == "-vis") { visMacro = argv[i+1]; visSpecified = true; }
+    else if (G4String(argv[i]) == "-postmacro") postMacro = argv[i+1];
+    else if (relay.SetOption(argv[i], argv[i+1])) {
+      relayOptionSpecified = true;
+      const G4String option = argv[i];
+      if (option == "-relay") relaySpecified = true;
+      else if (option == "-relay-z") relayZSpecified = true;
+      else if (option == "-camera-z") cameraZSpecified = true;
+      else if (option == "-tank-exit") tankExitSpecified = true;
+    }
     else {
       PrintUsage();
       return 1;
     }
+  }
+  if (atoi(lensId) == 12) {
+    if (relaySpecified && !relay.enabled)
+      throw std::invalid_argument("-l 12 includes the external relay; -relay 0 is incompatible");
+    relay.enabled = true;
+    if (!geometrySpecified) geometry = "2";
+    if (!tankExitSpecified) relay.tankExit = atof(beamZ) + 80;
+    if (!cameraZSpecified) relay.cameraZ = relay.tankExit + 254;
+    if (!relayZSpecified) relay.z = 0.5*(atof(beamZ) + relay.cameraZ);
+    if (!visSpecified) visMacro = "relay_vis.mac";
+  } else if (relayOptionSpecified) {
+    throw std::invalid_argument("Physical relay options require -l 12 in this project");
+  }
+  relay.Validate(atof(beamZ), atoi(lensId), atoi(geometry), runtype);
+  } catch (const std::exception& error) {
+    G4cerr << "Configuration error: " << error.what() << G4endl;
+    return 1;
   }
   if(outfile=="") outfile = "focalplane.root";
   		   
   if(batchmode) gROOT->SetBatch(kTRUE);
   
   PrtManager::Instance(outfile,runtype);
+  PrtManager::Instance()->Relay() = relay;
   PrtManager::Instance()->SetEvents(events);
   PrtManager::Instance()->SetStudy(study);
 
@@ -160,6 +201,12 @@ int main(int argc,char** argv)
   runManager->SetUserInitialization(new PrtActionInitialization(outfile));
   // Initialize G4 kernel
   runManager->Initialize();
+  // Imran Hossain: record the resolved layout and both beam profiles for lens 12.
+  if (relay.enabled) {
+    PrtManager::Instance()->AddInfo(relay.Json(atof(beamZ)).c_str());
+    PrtManager::Instance()->InitializeBeamProfiles(commandLine.str());
+    G4cout << "Relay configuration: " << relay.Json(atof(beamZ)) << G4endl;
+  }
 
   G4VisManager* visManager = new G4VisExecutive;
   visManager->Initialize();
@@ -167,13 +214,9 @@ int main(int argc,char** argv)
   // Get the pointer to the User Interface manager
   G4UImanager* UImanager = G4UImanager::GetUIpointer();
 
-  if ( macro.size() ) {
-    G4String command = "/control/execute ";
-    UImanager->ApplyCommand(command+macro);
-  }else { 
-    UImanager->ApplyCommand("/control/execute ../prt.mac");
-  }
- 
+  // Imran Hossain: relay builds use local macro copies; retain the legacy macro path.
+  UImanager->ApplyCommand(relay.enabled ? "/control/execute prt.mac" : "/control/execute ../prt.mac");
+
   if ( particle.size() ) {
     int pdgid = 0;
     if(particle=="mix_pip") PrtManager::Instance()->SetMix(1);
@@ -194,15 +237,25 @@ int main(int argc,char** argv)
 
   if(momentum.size()) UImanager->ApplyCommand( "/gun/momentumAmp "+momentum);
 
+  if (macro.size()) UImanager->ApplyCommand("/control/execute " + macro);
+
   if(batchmode){
     // batch mode
     UImanager->ApplyCommand("/run/beamOn 1");
+    if (postMacro.size()) UImanager->ApplyCommand("/control/execute " + postMacro);
   }else{
     // UI session for interactive mode
     G4UIExecutive * ui = new G4UIExecutive(argc,argv,"Qt");
-    UImanager->ApplyCommand("/control/execute ../vis.mac");
+    // Imran Hossain: lens 12 uses the lens-3 display settings with a camera filter.
+    UImanager->ApplyCommand("/control/execute " + visMacro);
+    if (relay.enabled && !visSpecified) {
+      // Frame the longer lens-12 bench from source to camera.
+      UImanager->ApplyCommand("/vis/viewer/set/targetPoint 0 0 " +
+                             std::to_string(0.5*(relay.sourceZ + relay.cameraZ)) + " mm");
+    }
     if (ui->IsGUI()) UImanager->ApplyCommand("/control/execute gui.mac");
     UImanager->ApplyCommand("/run/beamOn 1");
+    if (postMacro.size()) UImanager->ApplyCommand("/control/execute " + postMacro);
     ui->SessionStart();
     delete ui;
   }

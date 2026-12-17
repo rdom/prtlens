@@ -56,6 +56,7 @@ set(Prt_SCRIPTS
     icons.mac
     run.png
     vis.mac
+    relay_vis.mac # Imran Hossain: lens-12 bench visualization.
   )
 
 foreach(_script ${Prt_SCRIPTS})

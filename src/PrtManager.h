@@ -17,6 +17,9 @@
 
 #include "PrtEvent.h"
 #include "PrtHit.h"
+#include "PrtRelayConfig.h"
+#include <set>
+#include <tuple>
 
 class PrtManager
 {
@@ -38,6 +41,13 @@ public:
   void AddHit(PrtHit hit, TVector3 localpos, TVector3 digipos, TVector3 position,TVector3 vertex=TVector3(0,0,0));
   PrtEvent* Event(){ return fEvent; }
   
+  // Imran Hossain: relay configuration and first-crossing output, separate from legacy hits.
+  PrtRelayConfig& Relay() { return fRelay; }
+  void InitializeBeamProfiles(const std::string& commandLine);
+  void RecordBeamCrossing(int run, int event, int track, int parent, int plane,
+                          const TVector3& position, const TVector3& direction,
+                          double time, double wavelength);
+
   // Mutators
   void SetEvents(int val){ fEvents = val; }
   void SetRunType(int val){ fRunType = val; }
@@ -115,6 +125,12 @@ public:
   int GetMix(){ return fMix; }
 
 private:
+  PrtRelayConfig fRelay;
+  TTree* fBeamTree = nullptr;
+  std::set<std::tuple<int,int,int,int>> fBeamSeen;
+  int fProfileRun, fProfileEvent, fProfileTrack, fProfileParent, fProfilePlane;
+  double fProfileX, fProfileY, fProfileZ, fProfileDX, fProfileDY, fProfileDZ;
+  double fProfileTime, fProfileWavelength;
   int fEvents;
   int fRunType;
   int fStudy;
